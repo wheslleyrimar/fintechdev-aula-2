@@ -1,0 +1,155 @@
+name: techpix-aula2
+
+services:
+  # ---------------------------------------------------------------------------
+  # Núcleo: PostgreSQL. ADR-001 segue valendo — ledger ACID, serializable,
+  # append-only. A Aula 2 não enfraqueceu o núcleo; redesenhou o entorno dele.
+  # ---------------------------------------------------------------------------
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: techpix
+      POSTGRES_PASSWORD: techpix
+      POSTGRES_DB: techpix
+    command: ["postgres", "-c", "max_connections=200", "-c", "log_min_duration_statement=500"]
+    ports: ["5432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U techpix -d techpix"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # ---------------------------------------------------------------------------
+  # Simulador do BACEN: DICT (token bucket + latência ajustável AO VIVO),
+  # SPI (buraco negro) e — novo na Aula 2 — o extrato da Conta PI, a segunda
+  # fonte da reconciliação.
+  # ---------------------------------------------------------------------------
+  bacen-sim:
+    build:
+      context: .
+      args:
+        CMD: bacensim
+    environment:
+      PORT: "9090"
+      DICT_TOKENS_PER_MIN: "60"
+      DICT_BUCKET_SIZE: "100"
+      DICT_COST_OK: "1"
+      DICT_COST_NOT_FOUND: "20"
+      # A demo da Fratura 2 sobe isto para 5000 ao vivo (POST /admin/config).
+      DICT_P99_MS: "300"
+      SPI_REALISTIC: "false"
+      SPI_P50_MS: "280"
+      SPI_P99_MS: "460"
+      SPI_REJECT_RATE: "0.0"
+      SPI_BLACKHOLE_RATE: "0.0"
+    ports: ["9090:9090"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9090/healthz"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # ---------------------------------------------------------------------------
+  # TechPix: o monólito modular DEPOIS do dia 5. As defesas nascem DESLIGADAS
+  # de propósito: a aula liga uma a uma, com o tráfego correndo (POST /v1/defesas).
+  # ---------------------------------------------------------------------------
+  techpix:
+    build:
+      context: .
+      args:
+        CMD: techpix
+    depends_on:
+      postgres: { condition: service_healthy }
+      bacen-sim: { condition: service_healthy }
+    environment:
+      PORT: "8080"
+      DATABASE_URL: "postgres://techpix:techpix@postgres:5432/techpix?sslmode=disable"
+      BACEN_BASE_URL: "http://bacen-sim:9090"
+      BACEN_PUBLIC_URL: "http://localhost:9090"
+      TECHPIX_ISPB: "00000001"
+
+      # Lei de Little (Aula 1 §3.5): pool = TPS × latência. No degrau do dia 5,
+      # é ESTE número que vira o gargalo — e a curva ρ/(1−ρ) que vira a aula.
+      DB_MAX_CONNS: "20"
+      TX_MAX_RETRIES: "5"
+      LEDGER_LOCK_MODE: "optimistic"
+
+      # DICT no caminho crítico (Aula 1 §6.4 + Aula 2 §4.2).
+      # Timeout FROUXO de propósito (6s): é ele que deixa a Fratura 2 doer —
+      # threads esperando um DICT de 5s. A calibração correta (~1s, o SLA real)
+      # é uma das três defesas da §4.2; aperte e repita a demo.
+      DICT_TIMEOUT_MS: "6000"
+      DICT_CACHE_TTL_S: "300"
+      DICT_NEG_CACHE_TTL_S: "30"
+      BREAKER_FAILURES: "5"
+      BREAKER_OPEN_MS: "10000"
+
+      SPI_TIMEOUT_MS: "8000"
+
+      IDEMPOTENCY_WAIT_MS: "3000"
+      IDEMPOTENCY_LOCK_TTL_S: "30"
+
+      # O pipeline da Aula 2: outbox -> relay -> read models.
+      # RELAY_LAG_MS é o atraso PROPOSITAL que torna a janela eventual visível.
+      OUTBOX_MODE: "transacional"
+      ESCRITA_DUPLA_PERDA: "0.3"
+      RELAY_INTERVAL_MS: "100"
+      RELAY_LAG_MS: "150"
+      RELAY_BATCH: "200"
+
+      # Reconciliação de pendentes (Aula 1) e ledger × Conta PI (Aula 2 §5.5)
+      RECONCILER_INTERVAL_S: "5"
+      RECONCILER_AFTER_S: "10"
+      RECON_PI_INTERVAL_S: "5"
+      RECON_PI_JANELA_S: "15"
+      RECON_PI_JANELA_BACEN_S: "8"
+
+      # As alavancas da Aula 2 — posição INICIAL (mudam ao vivo em /v1/defesas).
+      # Desligadas de propósito: primeiro a turma vê o incidente, depois a defesa.
+      SHEDDING: "false"
+      MAX_IN_FLIGHT: "24"
+      RETRY_BUDGET: "false"
+      RETRY_BUDGET_PCT: "10"
+      BULKHEAD_DICT: "false"
+      BULKHEAD_DICT_SIZE: "10"
+      HOT_BUCKETS: "1"
+      STRANGLER_PCT: "0"
+
+      # Fitness function contínua: alvo de p99 do caminho de pagamento.
+      P99_ALVO_MS: "8000"
+
+      # Limites de risco (falhar fechado)
+      PIX_MAX_AMOUNT_CENTS: "10000000"
+      PIX_NIGHT_LIMIT_CENTS: "100000"
+      PLDFT_BLOCKLIST: "99999999999"
+    ports: ["8080:8080"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/healthz"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # ---------------------------------------------------------------------------
+  # Harness: fitness functions DISPARADAS (§2). `make test`
+  # ---------------------------------------------------------------------------
+  tester:
+    profiles: ["test"]
+    image: golang:1.25-alpine
+    working_dir: /src
+    volumes:
+      - .:/src
+      - gomodcache:/go/pkg/mod
+    depends_on:
+      postgres: { condition: service_healthy }
+      bacen-sim: { condition: service_healthy }
+    environment:
+      TEST_DATABASE_URL: "postgres://techpix:techpix@postgres:5432/techpix_test?sslmode=disable"
+      ADMIN_DATABASE_URL: "postgres://techpix:techpix@postgres:5432/techpix?sslmode=disable"
+      BACEN_BASE_URL: "http://bacen-sim:9090"
+    command: ["go", "test", "./...", "-count=1", "-v"]
+
+volumes:
+  pgdata:
+  gomodcache:

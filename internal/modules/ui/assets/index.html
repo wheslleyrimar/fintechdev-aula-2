@@ -1,0 +1,426 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TechPix · Painel da Aula 2</title>
+<link rel="stylesheet" href="/app.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔥</text></svg>">
+</head>
+<body>
+
+<aside class="lateral">
+  <div class="marca">
+    <div class="marca-nome">TechPix</div>
+    <div class="marca-sub">Fintech Dev · Aula 2 — o dia 5</div>
+  </div>
+
+  <nav id="nav">
+    <a href="#visao"           data-secao="visao"><span class="ico">◉</span> Visão geral</a>
+    <a href="#dia5"            data-secao="dia5"><span class="ico">🔥</span> O dia 5 <em>§3</em></a>
+    <a href="#filas"           data-secao="filas"><span class="ico">📈</span> Curva de filas <em>§3.1</em></a>
+    <a href="#fraturas"        data-secao="fraturas"><span class="ico">⚡</span> As duas fraturas <em>§4</em></a>
+    <a href="#outbox"          data-secao="outbox"><span class="ico">📮</span> Outbox &amp; CQRS <em>§5.3</em></a>
+    <a href="#reconciliacao"   data-secao="reconciliacao"><span class="ico">⚖</span> Reconciliação <em>§5.5</em></a>
+    <a href="#particionamento" data-secao="particionamento"><span class="ico">◫</span> Particionamento <em>§6</em></a>
+    <a href="#fitness"         data-secao="fitness"><span class="ico">🛡</span> Fitness functions <em>§2</em></a>
+  </nav>
+
+  <div class="rodape-lateral">
+    <div class="linha-status"><span class="pill" id="status-api">conectando…</span></div>
+    <div class="linha-status"><span class="pill" id="status-bacen">BACEN…</span></div>
+    <div class="mini" id="config-resumo">—</div>
+  </div>
+</aside>
+
+<main>
+
+<!-- ══════════════════ VISÃO GERAL ══════════════════ -->
+<section id="secao-visao" class="secao">
+  <header class="cabecalho">
+    <h1>O TechPix depois do dia 5</h1>
+    <p>O mesmo monólito modular da Aula 1 — um processo, um deploy, um banco — que num dia 5, hora do
+       almoço, viu o tráfego triplicar em vinte minutos e <strong>parou de andar</strong>. Este painel
+       reproduz o incidente e liga, uma a uma, as defesas que a aula constrói.</p>
+  </header>
+
+  <div class="grade grade-3">
+    <div class="cartao destaque">
+      <h3>As alavancas, agora</h3>
+      <div id="visao-alavancas" class="checks-mini"></div>
+      <p class="nota">Tudo muda AO VIVO em <code>POST /v1/defesas</code> — sem redeploy.
+         É o mecanismo do strangler, do game day e do canary.</p>
+    </div>
+    <div class="cartao">
+      <h3>Fila do pool (agora)</h3>
+      <div id="visao-fila" class="kpis"></div>
+      <p class="nota">ρ = ocupação do pool de conexões. A regra dos 70% mora aqui.</p>
+    </div>
+    <div class="cartao">
+      <h3>Pipeline de eventos</h3>
+      <div id="visao-outbox" class="kpis"></div>
+      <p class="nota">outbox → relay → read models. O lag daqui é a "consistência eventual" medida.</p>
+    </div>
+  </div>
+
+  <div class="grade grade-2">
+    <div class="cartao">
+      <h3>Um saldo, três leituras</h3>
+      <div class="forma-inline">
+        <select id="visao-conta"></select>
+        <button class="btn" id="btn-visao-saldo">Consultar as três</button>
+      </div>
+      <div id="visao-saldos" class="lancamentos" style="margin-top:12px"></div>
+      <p class="nota">Forte autoriza pagamento. Eventual serve o extrato. Cache serve o app em µs.
+         Divergirem por alguns ms é a <strong>escolha</strong> (ADR-003), não o defeito.</p>
+    </div>
+    <div class="cartao explicativo">
+      <h3>O que esta aula acrescentou ao prédio</h3>
+      <ul>
+        <li><strong>§3</strong> — gerador do dia 5, curva de filas medida, e as defesas: backoff+jitter, retry budget, load shedding.</li>
+        <li><strong>§4</strong> — bulkhead + circuit breaker + timeout na aresta do DICT; a conta quente deixou de ser fila única.</li>
+        <li><strong>§5</strong> — Outbox transacional, relay, read models por evento, strangler fig e a reconciliação ledger × Conta PI.</li>
+        <li><strong>§6</strong> — a conta que ninguém faz: quanto o particionamento compra com uma chave quente.</li>
+        <li><strong>§2</strong> — tudo vigiado por fitness functions: disparadas (CI) e contínuas (produção).</li>
+      </ul>
+      <p class="conclusao">Nenhuma fratura do dia 5 tinha "deploy único" como causa raiz.
+         Continua um monólito — <strong>com fronteiras que agora quebram o build</strong>.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ══════════════════ O DIA 5 ══════════════════ -->
+<section id="secao-dia5" class="secao">
+  <header class="cabecalho">
+    <h1>O dia 5, sob demanda</h1>
+    <p>Um teste de <strong>degrau</strong>: o tráfego salta de uma vez, sem rampa — porque é o degrau que
+       expõe pool, autoscaling lento e retry storm. Rode primeiro <em>sem defesas</em> e com retry
+       imediato; depois ligue as defesas e rode de novo. A diferença é a aula inteira.</p>
+  </header>
+
+  <div class="cartao">
+    <div class="forma">
+      <label>RPS base <input id="d5-rps" type="number" value="12" min="1" max="200"></label>
+      <label>Fator do degrau <input id="d5-fator" type="number" value="3" min="1" max="5" step="0.5"></label>
+      <label>Degrau em (s) <input id="d5-degrau" type="number" value="15" min="3" max="120"></label>
+      <label>Duração (s) <input id="d5-dur" type="number" value="45" min="10" max="180"></label>
+      <label>Retry do cliente
+        <select id="d5-retry">
+          <option value="nenhum">nenhum — desiste na 1ª falha</option>
+          <option value="imediato" selected>imediato — a tempestade</option>
+          <option value="backoff_jitter">backoff exponencial + jitter</option>
+        </select>
+      </label>
+      <label>Timeout do cliente (ms) <input id="d5-timeout" type="number" value="1500" min="200" max="10000"></label>
+    </div>
+    <div class="acoes">
+      <button class="btn btn-primario" id="btn-d5-iniciar">▶ Reproduzir o dia 5</button>
+      <button class="btn btn-perigo" id="btn-d5-parar">■ Parar</button>
+      <span class="mini" id="d5-status">parado</span>
+    </div>
+  </div>
+
+  <div class="cartao">
+    <div class="cartao-topo">
+      <h3>As defesas da §3.3 — ligar com o tráfego correndo</h3>
+      <span class="mini">o efeito aparece nos gráficos em segundos</span>
+    </div>
+    <div class="forma">
+      <label class="check"><input type="checkbox" id="d5-shed"> load shedding <span class="mini">(recusar p/ proteger)</span></label>
+      <label>capacidade simultânea <input id="d5-cap" type="number" value="24" min="1" max="500" style="min-width:80px"></label>
+      <label class="check"><input type="checkbox" id="d5-budget"> retry budget <span class="mini">(~10% do tráfego)</span></label>
+      <label class="check"><input type="checkbox" id="d5-bulk"> bulkhead do DICT</label>
+      <label>baldes da conta quente <input id="d5-baldes" type="range" min="1" max="8" value="1"> <span class="mini" id="d5-baldes-v">1</span></label>
+    </div>
+    <div id="d5-guarda" class="kpis"></div>
+  </div>
+
+  <div class="grade grade-2">
+    <div class="cartao">
+      <h3>Demanda real × o que chega no fio</h3>
+      <canvas id="d5-grafico-rps" height="220"></canvas>
+      <div class="legenda">
+        <span><i class="cor-forte"></i> oferecido (demanda real)</span>
+        <span><i class="cor-div"></i> enviado (demanda + retries)</span>
+        <span><i style="background:var(--perigo)" ></i> recusado/erro</span>
+      </div>
+      <p class="nota">Quando a linha amarela descola da azul, o sistema está se atacando:
+         o tráfego é a demanda MAIS as retentativas que ele próprio causou. <strong>Retry storm.</strong></p>
+    </div>
+    <div class="cartao">
+      <h3>Latência vista pelo cliente (p99 por segundo)</h3>
+      <canvas id="d5-grafico-lat" height="220"></canvas>
+      <div class="legenda">
+        <span><i class="cor-eventual"></i> p99 do cliente (ms)</span>
+      </div>
+      <p class="nota" id="d5-leitura">—</p>
+    </div>
+  </div>
+
+  <div class="cartao explicativo">
+    <h3>O roteiro da demonstração</h3>
+    <ol>
+      <li><strong>Rodada 1 — o incidente:</strong> defesas desligadas, retry <em>imediato</em>. No degrau, o pool passa do cotovelo, o p99 explode, timeouts viram retries, retries viram mais carga. O sistema se ataca.</li>
+      <li><strong>Rodada 2 — as defesas:</strong> ligue shedding + retry budget, mude o retry para <em>backoff + jitter</em>. O sistema recusa parte do tráfego <em>explicitamente</em> — e os que entram continuam rápidos. Recusar tráfego é proteger tráfego.</li>
+      <li><strong>Ironia da Aula 1:</strong> a idempotência garantiu que nenhum retry cobrou duas vezes (correção ✓). Mas cada retry consumiu recursos (disponibilidade ✗). São dois problemas; o segundo se resolve aqui.</li>
+    </ol>
+  </div>
+</section>
+
+<!-- ══════════════════ CURVA DE FILAS ══════════════════ -->
+<section id="secao-filas" class="secao">
+  <header class="cabecalho">
+    <h1>A matemática do dia 5</h1>
+    <p><code>tempo de espera ∝ ρ / (1 − ρ)</code> — quase plana até 70%, vertical depois de 80%.
+       O marcador mostra <strong>onde o pool do TechPix está agora</strong> nessa curva.</p>
+  </header>
+
+  <div class="grade grade-2">
+    <div class="cartao">
+      <h3>A curva, com o sistema em cima dela</h3>
+      <canvas id="fl-curva" height="260"></canvas>
+      <div class="legenda">
+        <span><i class="cor-forte"></i> ρ/(1−ρ)</span>
+        <span><i style="background:var(--aviso)"></i> regra dos 70%</span>
+        <span><i style="background:var(--perigo)"></i> o TechPix agora</span>
+      </div>
+    </div>
+    <div class="cartao">
+      <h3>O pool de conexões (o L da Lei de Little)</h3>
+      <div id="fl-kpis" class="kpis"></div>
+      <table class="tabela" id="fl-tabela"></table>
+      <p class="nota">Entre 80% e 95%, a utilização sobe 15 pontos e a espera <strong>quintuplica</strong>.
+         "Esses servidores estão a 40%, dá pra cortar metade" — agora vocês têm a tabela para responder.</p>
+    </div>
+  </div>
+
+  <div class="cartao explicativo">
+    <h3>O efeito composto com a Lei de Little</h3>
+    <ol>
+      <li>Tráfego 3× → ρ do lock sai de ~30% para ~90%.</li>
+      <li>Pela curva, o W não triplica: salta de fator 0,4 para 9.</li>
+      <li>L = λ×W: a concorrência necessária explode — o pool esgota.</li>
+      <li>Pool esgotado → timeout → retry → λ sobe → volta ao passo 1, pior. <strong>Retry storm: o sistema se ataca.</strong></li>
+    </ol>
+  </div>
+</section>
+
+<!-- ══════════════════ FRATURAS ══════════════════ -->
+<section id="secao-fraturas" class="secao">
+  <header class="cabecalho">
+    <h1>Anatomia da fratura</h1>
+    <p>Dois pontos, plantados desde a Aula 1. Nenhum tem "monólito" como causa raiz —
+       extrair serviço não removeria a contenção, só mudaria o endereço dela e somaria rede.</p>
+  </header>
+
+  <div class="cartao">
+    <div class="cartao-topo">
+      <h3>Fratura 1 — o ponto quente do ledger</h3>
+      <span class="mini">§4.1 · a fila do lock de <code>pix_a_liquidar</code></span>
+    </div>
+    <div class="forma-inline">
+      <label>pagamentos simultâneos <input id="fr-n" type="number" value="12" min="2" max="30" style="min-width:70px"></label>
+      <label>baldes <input id="fr-baldes" type="range" min="1" max="8" value="1"> <b id="fr-baldes-v">1</b></label>
+      <button class="btn btn-primario" id="btn-fr-contencao">Disparar rajada</button>
+    </div>
+    <div id="fr-resultado" class="kpis"></div>
+    <div id="fr-veredito" class="veredito"></div>
+    <p class="nota">Com 1 balde, toda reserva credita a MESMA linha: fila no lock, retries de serialização,
+       p99 subindo. Com 8 baldes a escrita se espalha — e o saldo vira uma soma (leitura mais cara). A decisão
+       de consistência forte não mudou; mudou a <strong>implementação</strong> dela. Rode com a rajada dos dois jeitos e compare.</p>
+  </div>
+
+  <div class="cartao">
+    <div class="cartao-topo">
+      <h3>Fratura 2 — o DICT lento sequestra o pool</h3>
+      <span class="mini">§4.2 · esgotamento de pool → falha em cascata</span>
+    </div>
+    <div class="acoes">
+      <button class="btn btn-aviso" id="btn-fr-dict-lento">☠ Deixar o DICT lento (5 s)</button>
+      <button class="btn" id="btn-fr-dict-ok">Normalizar o DICT (300 ms)</button>
+      <label class="check"><input type="checkbox" id="fr-bulk"> bulkhead ligado</label>
+      <button class="btn btn-primario" id="btn-fr-sonda">Medir: 6 Pix + 6 consultas de saldo</button>
+    </div>
+    <div id="fr-dict-resultado" class="grade grade-2" style="margin-top:14px"></div>
+    <div id="fr-dict-estado" class="kpis"></div>
+    <p class="nota">Sem bulkhead, cada Pix esperando o DICT segura um slot do pool compartilhado — e a consulta
+       de saldo, que nada tem a ver com o DICT, entra na fila junto. Com bulkhead, a lentidão externa ocupa no
+       máximo N slots dedicados: o Pix falha rápido e explícito, o saldo continua em milissegundos.</p>
+  </div>
+</section>
+
+<!-- ══════════════════ OUTBOX & CQRS ══════════════════ -->
+<section id="secao-outbox" class="secao">
+  <header class="cabecalho">
+    <h1>Outbox &amp; CQRS — o evento nasce com o fato</h1>
+    <p>Gravar no banco e publicar na fila como dois passos separados abre a janela do
+       <strong>dual write</strong>: o fato existe e ninguém nunca soube. A solução: as duas escritas
+       na <strong>mesma transação ACID</strong> — e um relay publica depois.</p>
+  </header>
+
+  <div class="grade grade-3">
+    <div class="cartao destaque">
+      <h3>O pipeline agora</h3>
+      <div id="ob-estado" class="kpis"></div>
+      <p class="nota" id="ob-modo-nota">—</p>
+    </div>
+    <div class="cartao">
+      <h3>O experimento</h3>
+      <div class="acoes acoes-multi">
+        <button class="btn btn-primario" id="btn-ob-pagar">Pagar 1 Pix<em>e ver o evento fluir</em></button>
+        <button class="btn btn-perigo" id="btn-ob-quebrar">Ligar escrita dupla<em>perda de 30% — o bug</em></button>
+        <button class="btn" id="btn-ob-consertar">Voltar ao transacional<em>o padrão</em></button>
+      </div>
+      <div id="ob-veredito" class="veredito"></div>
+    </div>
+    <div class="cartao">
+      <h3>A fitness function vigia</h3>
+      <div id="ob-fitness" class="checks-mini"></div>
+      <p class="nota">Lançamento com &gt;5s sem chegar ao extrato = evento perdido. No modo escrita dupla,
+         este check <strong>vai falhar</strong> — e ficar falho: o extrato nunca fica sabendo.</p>
+    </div>
+  </div>
+
+  <div class="grade grade-2">
+    <div class="cartao">
+      <h3>Últimos eventos (a caixa de saída)</h3>
+      <table class="tabela" id="ob-eventos"></table>
+      <p class="nota">Repare: é um log append-only que registra fatos, um por um. A MESMA ideia do ledger
+         da Aula 1, reaplicada numa nova camada. No lugar do Kafka, um barramento em memória; no lugar do
+         Debezium, um poller — comece assim, migre quando a latência virar problema <em>medido</em>.</p>
+    </div>
+    <div class="cartao">
+      <h3>Strangler Fig — a fachada da resolução de chave</h3>
+      <div class="forma-inline">
+        <label>% na rota nova <input id="ob-strangler" type="range" min="0" max="100" value="0" step="10"> <b id="ob-strangler-v">0%</b></label>
+      </div>
+      <div id="ob-strangler-kpis" class="kpis"></div>
+      <p class="nota">A rota antiga espera o DICT junto com todo mundo (o desenho do dia 5); a nova passa
+         pelo componente isolado com bulkhead. Suba aos poucos — 20% → 50% → 100% — até a rota antiga não
+         receber chamada nenhuma e poder ser desligada <strong>sem drama</strong>.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ══════════════════ RECONCILIAÇÃO ══════════════════ -->
+<section id="secao-reconciliacao" class="secao">
+  <header class="cabecalho">
+    <h1>Reconciliação — ledger × Conta PI</h1>
+    <p>Dois livros que não se conhecem: o nosso ledger e o extrato do Banco Central. A costura é o
+       <strong>E2E ID</strong>. Bateu: ninguém escreve post-mortem. Só no nosso: janela, depois investigação.
+       <strong>Só no BACEN: alarme, gente olhando agora.</strong></p>
+  </header>
+
+  <div class="grade grade-3">
+    <div class="cartao destaque">
+      <h3>Último ciclo</h3>
+      <div id="rc-resumo" class="kpis"></div>
+      <div class="acoes" style="margin-top:10px">
+        <button class="btn" id="btn-rc-executar">Conciliar agora</button>
+      </div>
+    </div>
+    <div class="cartao">
+      <h3>Provocar a divergência</h3>
+      <div class="acoes acoes-multi">
+        <button class="btn btn-perigo" id="btn-rc-buraco">☠ SPI vira buraco negro<em>liquida e não responde</em></button>
+        <button class="btn btn-primario" id="btn-rc-pagar">Pagar 1 Pix<em>no escuro</em></button>
+        <button class="btn" id="btn-rc-normal">Fechar o buraco<em>SPI volta a responder</em></button>
+      </div>
+      <p class="nota">O dinheiro liquida em moeda de banco central e a resposta nunca chega. O extrato da
+         Conta PI sabe; nosso livro (ainda) não. A reconciliação enxerga a diferença — e a resolve quando
+         a reconciliação de pendentes da Aula 1 completa o registro.</p>
+    </div>
+    <div class="cartao">
+      <h3>Regras de conduta</h3>
+      <div class="checks-mini" id="rc-regras"></div>
+    </div>
+  </div>
+
+  <div class="cartao">
+    <h3>Divergências</h3>
+    <table class="tabela" id="rc-divergencias"></table>
+    <p class="nota">Cada linha aberta é uma investigação, não uma correção pendente. Se a investigação concluir
+       que falta lançamento, ele entra como transação <strong>nova</strong>, vinculada ao E2E ID original.</p>
+  </div>
+</section>
+
+<!-- ══════════════════ PARTICIONAMENTO ══════════════════ -->
+<section id="secao-particionamento" class="secao">
+  <header class="cabecalho">
+    <h1>Quanto o particionamento realmente compra?</h1>
+    <p>"8 partições = 8× capacidade" só se o tráfego for uniforme. Tráfego financeiro real nunca é:
+       uma conta de marketplace com 15% do volume transforma 8 partições em ~4. <strong>Lei de Amdahl,
+       aplicada a dados.</strong></p>
+  </header>
+
+  <div class="grade grade-2">
+    <div class="cartao">
+      <h3>O simulador da conta que ninguém faz</h3>
+      <div class="forma">
+        <label>partições <input id="pt-n" type="range" min="1" max="32" value="8"> <b id="pt-n-v">8</b></label>
+        <label>% do volume na chave quente <input id="pt-quente" type="range" min="0" max="50" value="15"> <b id="pt-quente-v">15%</b></label>
+        <label>utilização média <input id="pt-util" type="range" min="10" max="95" value="60"> <b id="pt-util-v">60%</b></label>
+      </div>
+      <canvas id="pt-grafico" height="230"></canvas>
+      <div id="pt-conclusao" class="veredito"></div>
+    </div>
+    <div class="cartao">
+      <h3>O caso real: pix_a_liquidar em baldes</h3>
+      <div class="forma-inline">
+        <label>baldes ativos <input id="pt-baldes" type="range" min="1" max="8" value="1"> <b id="pt-baldes-v">1</b></label>
+      </div>
+      <div id="pt-baldes-viz" class="lancamentos" style="margin-top:12px"></div>
+      <p class="nota">A reserva sorteia um balde; a liquidação debita o <strong>mesmo</strong> balde
+         (por isso nenhum fica negativo). O saldo agregado é a soma — a leitura paga o que a escrita
+         deixou de pagar. Os três caminhos da §6: sub-particionar (este), agregar antes de escrever,
+         ou isolar a conta quente. Todos têm custo.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ══════════════════ FITNESS ══════════════════ -->
+<section id="secao-fitness" class="secao">
+  <header class="cabecalho">
+    <h1>Fitness functions — a arquitetura como filme</h1>
+    <p>Arquitetura não é foto que se pendura na parede; é filme. E quem garante que o filme não
+       descarrilha são checagens objetivas e automáticas: <strong>disparadas</strong> (a cada PR, no CI)
+       e <strong>contínuas</strong> (em produção, agora).</p>
+  </header>
+
+  <div class="grade grade-2">
+    <div class="cartao">
+      <div class="cartao-topo">
+        <h3>Contínuas · Aula 1 — as invariantes do dinheiro</h3>
+        <span class="selo" id="ft-selo-1">…</span>
+      </div>
+      <div id="ft-checks-1" class="checks"></div>
+    </div>
+    <div class="cartao">
+      <div class="cartao-topo">
+        <h3>Contínuas · Aula 2 — o pipeline e a borda</h3>
+        <span class="selo" id="ft-selo-2">…</span>
+      </div>
+      <div id="ft-checks-2" class="checks"></div>
+    </div>
+  </div>
+
+  <div class="cartao explicativo">
+    <h3>As disparadas — que não aparecem aqui de propósito</h3>
+    <ul>
+      <li><code>tests/arch_test.go</code> — o nosso "ArchUnit": nenhum módulo importa o <code>internal</code> de outro,
+          e dependência entre módulos só existe se declarada. Import distraído <strong>quebra o build</strong>.</li>
+      <li><code>tests/fitness_*.go</code> — as invariantes como teste: partida dobrada, três toques da Ana,
+          evento e fato atômicos, consumidor idempotente. Rode com <code>make test</code>.</li>
+      <li><code>scripts/k6_degrau.js</code> — o game day em CI: teste de degrau, não de rampa.</li>
+    </ul>
+    <p class="conclusao">Ponte para a Aula 8: uma fitness function que trava um deploy tem o MESMO formato de
+       um <em>eval</em> que trava a proposta de um agente de IA. Vocês já estão construindo o Harness.</p>
+  </div>
+</section>
+
+</main>
+
+<div id="brinde" class="brinde"></div>
+<script src="/app.js"></script>
+</body>
+</html>
